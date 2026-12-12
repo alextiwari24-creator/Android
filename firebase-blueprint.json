@@ -1,0 +1,182 @@
+{
+  "entities": {
+    "VirtualDevice": {
+      "title": "VirtualDevice",
+      "description": "A user-configured virtual Android device profile supporting local sandbox execution or remote WebSocket/WebView streaming.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the virtual device (1-50 chars)."
+        },
+        "modelPreset": {
+          "type": "string",
+          "enum": ["PIXEL_9_PRO", "GALAXY_S24_ULTRA", "TABLET_PRO", "FOLD_STUDIO", "CUSTOM"],
+          "description": "Hardware form factor preset."
+        },
+        "apiLevel": {
+          "type": "integer",
+          "description": "Target Android API level (30-36)."
+        },
+        "androidVersion": {
+          "type": "string",
+          "description": "Android OS version string (e.g., 15)."
+        },
+        "screenWidth": {
+          "type": "integer",
+          "description": "Virtual display width in pixels (320-3200)."
+        },
+        "screenHeight": {
+          "type": "integer",
+          "description": "Virtual display height in pixels (480-3600)."
+        },
+        "ramGb": {
+          "type": "integer",
+          "description": "Allocated virtual RAM in GB (2-32)."
+        },
+        "storageGb": {
+          "type": "integer",
+          "description": "Allocated virtual storage in GB (16-1024)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["LOCAL_SANDBOX", "REMOTE_BRIDGE"],
+          "description": "Execution mode for the emulator."
+        },
+        "remoteUrl": {
+          "type": "string",
+          "description": "Remote WebSocket (ws/wss) or web emulator console (http/https) URL."
+        },
+        "wallpaperStyle": {
+          "type": "string",
+          "enum": ["AURORA", "OBSIDIAN", "EMERALD_GRID", "CYBER_BLUE"],
+          "description": "Virtual OS home screen wallpaper style."
+        },
+        "darkMode": {
+          "type": "boolean",
+          "description": "Whether the virtual Android OS uses dark theme."
+        },
+        "lastState": {
+          "type": "string",
+          "enum": ["STOPPED", "RUNNING", "PAUSED"],
+          "description": "Last recorded lifecycle state of the virtual device."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "modelPreset",
+        "apiLevel",
+        "androidVersion",
+        "screenWidth",
+        "screenHeight",
+        "ramGb",
+        "storageGb",
+        "mode",
+        "remoteUrl",
+        "wallpaperStyle",
+        "darkMode",
+        "lastState",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShellMacro": {
+      "title": "ShellMacro",
+      "description": "A saved shell/ADB command macro executable inside the emulator terminal or remote bridge.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short macro title (1-60 chars)."
+        },
+        "command": {
+          "type": "string",
+          "description": "Shell command string (1-300 chars)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["SYSTEM", "NETWORK", "PACKAGE", "DISPLAY", "CUSTOM"],
+          "description": "Macro category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "title", "command", "category", "createdAt", "updatedAt"]
+    },
+    "EmulatorNote": {
+      "title": "EmulatorNote",
+      "description": "Cloud-synced note authored inside the virtual Android OS Notepad app.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Note title (1-80 chars)."
+        },
+        "content": {
+          "type": "string",
+          "description": "Note body text (0-2000 chars)."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Name of the virtual device where the note was written."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "title", "content", "deviceName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/VirtualDevice" },
+      "description": "User-owned virtual Android device profiles."
+    },
+    "/users/{userId}/macros/{macroId}": {
+      "schema": { "$ref": "#/entities/ShellMacro" },
+      "description": "User-owned ADB and shell command macros."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/EmulatorNote" },
+      "description": "Cloud-synced virtual Android notepad entries."
+    }
+  }
+}

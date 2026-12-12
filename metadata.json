@@ -1,0 +1,6 @@
+{
+  "name": "CloudDroid",
+  "description": "Cloud Android emulator client and interactive virtual Android workspace with remote WebSocket streaming, shell terminal, and synced device profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

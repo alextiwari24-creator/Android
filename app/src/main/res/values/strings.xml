@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">CloudDroid</string>
+    <string name="tagline">Virtual Android Devices &amp; Remote Cloud Streams</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="tab_devices">Devices</string>
+    <string name="tab_macros">Macros</string>
+    <string name="tab_settings">Studio</string>
+    <string name="provision_device">New Device</string>
+    <string name="boot_device">Boot</string>
+    <string name="resume_device">Resume</string>
+    <string name="empty_devices_title">No Virtual Devices Yet</string>
+    <string name="empty_devices_subtitle">Provision a local Android sandbox or connect a remote WebSocket / WebView emulator endpoint.</string>
+</resources>

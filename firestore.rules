@@ -1,0 +1,132 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidVirtualDevice(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 50 &&
+             data.modelPreset in ['PIXEL_9_PRO', 'GALAXY_S24_ULTRA', 'TABLET_PRO', 'FOLD_STUDIO', 'CUSTOM'] &&
+             data.apiLevel is int && data.apiLevel >= 30 && data.apiLevel <= 36 &&
+             data.androidVersion is string && data.androidVersion.size() >= 1 && data.androidVersion.size() <= 16 &&
+             data.screenWidth is int && data.screenWidth >= 320 && data.screenWidth <= 3200 &&
+             data.screenHeight is int && data.screenHeight >= 480 && data.screenHeight <= 3600 &&
+             data.ramGb is int && data.ramGb >= 2 && data.ramGb <= 32 &&
+             data.storageGb is int && data.storageGb >= 16 && data.storageGb <= 1024 &&
+             data.mode in ['LOCAL_SANDBOX', 'REMOTE_BRIDGE'] &&
+             data.remoteUrl is string && data.remoteUrl.size() <= 500 &&
+             data.wallpaperStyle in ['AURORA', 'OBSIDIAN', 'EMERALD_GRID', 'CYBER_BLUE'] &&
+             data.darkMode is bool &&
+             data.lastState in ['STOPPED', 'RUNNING', 'PAUSED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShellMacro(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.command is string && data.command.size() >= 1 && data.command.size() <= 300 &&
+             data.category in ['SYSTEM', 'NETWORK', 'PACKAGE', 'DISPLAY', 'CUSTOM'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEmulatorNote(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.content is string && data.content.size() <= 2000 &&
+             data.deviceName is string && data.deviceName.size() <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/devices/{deviceId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(deviceId);
+      allow create: if isOwner(userId) &&
+                       isValidId(deviceId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'modelPreset', 'apiLevel', 'androidVersion',
+                         'screenWidth', 'screenHeight', 'ramGb', 'storageGb', 'mode',
+                         'remoteUrl', 'wallpaperStyle', 'darkMode', 'lastState',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'modelPreset', 'apiLevel', 'androidVersion',
+                         'screenWidth', 'screenHeight', 'ramGb', 'storageGb', 'mode',
+                         'remoteUrl', 'wallpaperStyle', 'darkMode', 'lastState',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidVirtualDevice(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(deviceId) &&
+                       isValidVirtualDevice(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'modelPreset', 'apiLevel', 'androidVersion',
+                         'screenWidth', 'screenHeight', 'ramGb', 'storageGb', 'mode',
+                         'remoteUrl', 'wallpaperStyle', 'darkMode', 'lastState', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(deviceId);
+    }
+
+    match /users/{userId}/macros/{macroId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(macroId);
+      allow create: if isOwner(userId) &&
+                       isValidId(macroId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'command', 'category', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'command', 'category', 'createdAt', 'updatedAt']) &&
+                       isValidShellMacro(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(macroId) &&
+                       isValidShellMacro(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'command', 'category', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(macroId);
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(noteId);
+      allow create: if isOwner(userId) &&
+                       isValidId(noteId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'content', 'deviceName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'content', 'deviceName', 'createdAt', 'updatedAt']) &&
+                       isValidEmulatorNote(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(noteId) &&
+                       isValidEmulatorNote(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'deviceName', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(noteId);
+    }
+  }
+}
