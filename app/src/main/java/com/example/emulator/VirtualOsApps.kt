@@ -35,6 +35,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -178,21 +179,27 @@ fun VirtualHomeLauncher(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val compactScreen = maxWidth < 220.dp || maxHeight < 420.dp
         VirtualWallpaperBackground(device.wallpaperEnum)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 18.dp),
+                .padding(horizontal = if (compactScreen) 10.dp else 16.dp, vertical = if (compactScreen) 10.dp else 16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(if (compactScreen) 10.dp else 14.dp)
+            ) {
                 // Clock Widget
-                Column(modifier = Modifier.padding(top = 6.dp, start = 4.dp)) {
+                Column(modifier = Modifier.padding(top = 4.dp, start = 4.dp)) {
                     Text(
                         text = timeText,
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 38.sp),
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = if (compactScreen) 28.sp else 38.sp),
                         color = Color.White
                     )
                     Text(
@@ -213,21 +220,21 @@ fun VirtualHomeLauncher(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = if (compactScreen) 7.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
                             contentDescription = "Search web",
                             tint = Color(0xFF3DDC84),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         BasicTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                            textStyle = TextStyle(color = Color.White, fontSize = 12.5.sp),
                             cursorBrush = SolidColor(Color(0xFF3DDC84)),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
@@ -243,7 +250,9 @@ fun VirtualHomeLauncher(
                                     Text(
                                         "Search web or enter URL...",
                                         color = Color.White.copy(alpha = 0.5f),
-                                        fontSize = 13.sp
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 inner()
@@ -254,32 +263,39 @@ fun VirtualHomeLauncher(
                 }
 
                 // App Grid (2 rows of 3)
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (compactScreen) 8.dp else 14.dp)) {
                     apps.chunked(3).forEach { rowApps ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             rowApps.forEach { app ->
-                                VirtualAppIconTile(app = app, onClick = { onOpenApp(app) })
+                                VirtualAppIconTile(
+                                    app = app,
+                                    compact = compactScreen,
+                                    onClick = { onOpenApp(app) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
                 }
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
+
             // Virtual Dock
             Surface(
                 color = Color(0xFF0E1420).copy(alpha = 0.82f),
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(22.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(20.dp))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = if (compactScreen) 7.dp else 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     listOf(
@@ -298,9 +314,9 @@ fun VirtualHomeLauncher(
                         )
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(if (compactScreen) 36.dp else 44.dp)
                                 .scale(dockScale)
-                                .clip(RoundedCornerShape(13.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(dockApp.accentColor.copy(alpha = 0.18f))
                                 .clickable(
                                     interactionSource = dockInteraction,
@@ -317,7 +333,7 @@ fun VirtualHomeLauncher(
                                 imageVector = dockApp.icon,
                                 contentDescription = dockApp.title,
                                 tint = dockApp.accentColor,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(if (compactScreen) 18.dp else 22.dp)
                             )
                         }
                     }
@@ -330,7 +346,9 @@ fun VirtualHomeLauncher(
 @Composable
 private fun VirtualAppIconTile(
     app: VirtualApp,
-    onClick: () -> Unit
+    compact: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -342,8 +360,7 @@ private fun VirtualAppIconTile(
     )
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(72.dp)
+        modifier = modifier
             .scale(pressScale)
             .clip(RoundedCornerShape(14.dp))
             .clickable(
@@ -354,13 +371,13 @@ private fun VirtualAppIconTile(
                     onClick()
                 }
             )
-            .padding(vertical = 6.dp)
+            .padding(vertical = 4.dp)
             .testTag("virtual_app_${app.name.lowercase()}")
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(15.dp))
+                .size(if (compact) 40.dp else 48.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(
                     Brush.linearGradient(
                         listOf(
@@ -369,20 +386,20 @@ private fun VirtualAppIconTile(
                         )
                     )
                 )
-                .border(1.dp, app.accentColor.copy(alpha = 0.45f), RoundedCornerShape(15.dp)),
+                .border(1.dp, app.accentColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = app.icon,
                 contentDescription = app.title,
                 tint = app.accentColor,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(if (compact) 20.dp else 24.dp)
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = app.title,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = if (compact) 10.sp else 11.sp),
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1262,64 +1279,77 @@ fun VirtualCalculatorApp() {
     )
 
     val calcHaptic = LocalHapticFeedback.current
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0B0F17))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.Bottom
     ) {
-        Text(
-            text = display,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 30.sp,
-            color = Color.White,
-            textAlign = TextAlign.End,
-            maxLines = 1,
+        val compact = maxHeight < 340.dp || maxWidth < 220.dp
+        val spacing = if (compact) 4.dp else 8.dp
+        val buttonHeight = if (compact) 30.dp else 46.dp
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-                .padding(horizontal = 8.dp, vertical = 14.dp)
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            rows.forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    row.forEach { label ->
-                        val isOp = label in listOf("+", "-", "×", "÷", "=")
-                        val isClear = label in listOf("C", "⌫")
-                        val keyInteraction = remember { MutableInteractionSource() }
-                        val pressed by keyInteraction.collectIsPressedAsState()
-                        val keyScale by animateFloatAsState(
-                            targetValue = if (pressed) 0.93f else 1f,
-                            animationSpec = spring(stiffness = Spring.StiffnessHigh),
-                            label = "calc_key_scale"
-                        )
-                        Button(
-                            onClick = {
-                                calcHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onKey(label)
-                            },
-                            interactionSource = keyInteraction,
-                            modifier = Modifier
-                                .weight(if (label == "0") 2f else 1f)
-                                .height(46.dp)
-                                .scale(keyScale),
-                            contentPadding = PaddingValues(0.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = when {
-                                    label == "=" -> Color(0xFF3DDC84)
-                                    isOp -> Color(0xFF1D4ED8)
-                                    isClear -> Color(0xFF334155)
-                                    else -> Color(0xFF1A2436)
-                                },
-                                contentColor = if (label == "=") Color(0xFF042114) else Color.White
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(if (compact) 8.dp else 12.dp),
+            verticalArrangement = Arrangement.Bottom
+        ) {
+            Text(
+                text = display,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = if (compact) 22.sp else 30.sp,
+                color = Color.White,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
+                    .padding(horizontal = 8.dp, vertical = if (compact) 6.dp else 14.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
+                rows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(spacing)
+                    ) {
+                        row.forEach { label ->
+                            val isOp = label in listOf("+", "-", "×", "÷", "=")
+                            val isClear = label in listOf("C", "⌫")
+                            val keyInteraction = remember { MutableInteractionSource() }
+                            val pressed by keyInteraction.collectIsPressedAsState()
+                            val keyScale by animateFloatAsState(
+                                targetValue = if (pressed) 0.93f else 1f,
+                                animationSpec = spring(stiffness = Spring.StiffnessHigh),
+                                label = "calc_key_scale"
                             )
-                        ) {
-                            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Button(
+                                onClick = {
+                                    calcHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onKey(label)
+                                },
+                                interactionSource = keyInteraction,
+                                modifier = Modifier
+                                    .weight(if (label == "0") 2f else 1f)
+                                    .height(buttonHeight)
+                                    .scale(keyScale),
+                                contentPadding = PaddingValues(0.dp),
+                                shape = RoundedCornerShape(if (compact) 10.dp else 14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = when {
+                                        label == "=" -> Color(0xFF3DDC84)
+                                        isOp -> Color(0xFF1D4ED8)
+                                        isClear -> Color(0xFF334155)
+                                        else -> Color(0xFF1A2436)
+                                    },
+                                    contentColor = if (label == "=") Color(0xFF042114) else Color.White
+                                )
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = if (compact) 13.sp else 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
