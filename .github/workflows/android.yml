@@ -44,17 +44,21 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          SDKMANAGER=""
-          for candidate in \
-            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "$(command -v sdkmanager || true)" \
-            "$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"; do
-            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-              SDKMANAGER="$candidate"
-              break
-            fi
-          done
+          resolve_sdkmanager() {
+            for candidate in \
+              "$SDK_ROOT/cmdline-tools/latest-2/bin/sdkmanager" \
+              "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+              "$(command -v sdkmanager || true)" \
+              "$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"; do
+              if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+                echo "$candidate"
+                return 0
+              fi
+            done
+            return 1
+          }
 
+          SDKMANAGER="$(resolve_sdkmanager || true)"
           if [ -z "$SDKMANAGER" ]; then
             echo "Installing Android command-line tools..."
             mkdir -p "$SDK_ROOT/cmdline-tools"
@@ -66,25 +70,26 @@ jobs:
             SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           fi
 
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmdline-tools;latest" > /dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmdline-tools;latest" || true
+          SDKMANAGER="$(resolve_sdkmanager)"
+          echo "Using sdkmanager: $SDKMANAGER"
 
-          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.1.0" || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+
+          echo "Installed Android SDK platforms and build-tools:"
+          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools"
+
+          if [ ! -d "$SDK_ROOT/platforms/android-36.1" ] && [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
+            echo "ERROR: Neither android-36.1 nor android-36 platform is installed!"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list | grep -E "platforms;android-3|build-tools;36" || true
+            exit 1
           fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-
-          for pkg in \
-            "platform-tools" \
-            "build-tools;36.0.0" \
-            "build-tools;36.1.0" \
-            "platforms;android-36" \
-            "platforms;android-36.1"; do
-            echo "Ensuring SDK package: $pkg"
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$pkg" || true
-          done
-
-          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -113,18 +118,18 @@ jobs:
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             sed -i 's/\r$//' ./gradlew
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --stacktrace --console=plain
+            ./gradlew assembleDebug "-Dorg.gradle.jvmargs=-Xmx2560m -Dfile.encoding=UTF-8" --max-workers=2 --no-daemon --stacktrace --console=plain
           else
-            gradle assembleDebug --no-daemon --stacktrace --console=plain
+            gradle assembleDebug "-Dorg.gradle.jvmargs=-Xmx2560m -Dfile.encoding=UTF-8" --max-workers=2 --no-daemon --stacktrace --console=plain
           fi
 
       - name: Run Unit & Robolectric Tests
         run: |
           set -euo pipefail
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            ./gradlew testDebugUnitTest --no-daemon --stacktrace --console=plain
+            ./gradlew testDebugUnitTest "-Dorg.gradle.jvmargs=-Xmx2560m -Dfile.encoding=UTF-8" --max-workers=2 --no-daemon --stacktrace --console=plain
           else
-            gradle testDebugUnitTest --no-daemon --stacktrace --console=plain
+            gradle testDebugUnitTest "-Dorg.gradle.jvmargs=-Xmx2560m -Dfile.encoding=UTF-8" --max-workers=2 --no-daemon --stacktrace --console=plain
           fi
 
       - name: Upload Debug APK
