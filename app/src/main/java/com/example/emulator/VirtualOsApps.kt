@@ -5,7 +5,10 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
@@ -493,6 +496,7 @@ fun VirtualBrowserApp(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             listOf(
+                "GitHub" to "https://github.com",
                 "Android Docs" to "https://developer.android.com",
                 "Example.com" to "https://example.com",
                 "Wikipedia" to "https://en.m.wikipedia.org"
@@ -545,11 +549,37 @@ fun VirtualBrowserApp(
             factory = { ctx ->
                 WebView(ctx).apply {
                     setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
                     settings.useWideViewPort = true
                     settings.loadWithOverviewMode = true
+                    settings.javaScriptCanOpenWindowsAutomatically = true
+                    settings.setSupportMultipleWindows(false)
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = true
+                    settings.displayZoomControls = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val targetUri = request?.url ?: return false
+                            val scheme = targetUri.scheme?.lowercase(Locale.ROOT)
+                            if (scheme == "http" || scheme == "https") {
+                                return false
+                            }
+                            return try {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
+                                true
+                            } catch (_: Exception) {
+                                true
+                            }
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             if (url != null) urlInput = url
                         }
