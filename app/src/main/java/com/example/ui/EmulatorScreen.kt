@@ -1,11 +1,23 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
-import android.view.View
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.net.http.SslError
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -102,18 +114,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -143,9 +154,51 @@ import com.example.emulator.VirtualTerminalApp
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.math.roundToInt
+
+private tailrec fun Context.findEmulatorActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findEmulatorActivity()
+    else -> null
+}
+
+private suspend fun captureWindowRegionBitmap(
+    context: Context,
+    rootView: android.view.View,
+    rect: Rect
+): Bitmap {
+    val width = rect.width().coerceAtLeast(1)
+    val height = rect.height().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val activity = context.findEmulatorActivity()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+        val copied = suspendCancellableCoroutine { cont ->
+            try {
+                PixelCopy.request(
+                    activity.window,
+                    rect,
+                    bitmap,
+                    { copyResult ->
+                        cont.resume(copyResult == PixelCopy.SUCCESS)
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+            } catch (_: Exception) {
+                cont.resume(false)
+            }
+        }
+        if (copied) return bitmap
+    }
+    val canvas = android.graphics.Canvas(bitmap)
+    canvas.translate(-rect.left.toFloat(), -rect.top.toFloat())
+    rootView.draw(canvas)
+    return bitmap
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,15 +208,16 @@ fun EmulatorScreen(
     notes: List<EmulatorNote>,
     studioPrefs: StudioPreferences,
     onBack: () -> Unit,
-    onUpdateDeviceState: (DeviceLifecycleState?, Boolean?, WallpaperStyle?) -> Unit,
+    onUpdateDeviceState: (DeviceLifecycleState?, Boolean?, WallpaperStyle?, String?) -> Unit,
     onSaveNote: (EmulatorNote) -> Unit,
     onDeleteNote: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val rootView = LocalView.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val graphicsLayer = rememberGraphicsLayer()
+    var screenBoundsInWindow by remember { mutableStateOf(Rect()) }
 
     var isBooting by remember(device.id) { mutableStateOf(true) }
     var isPoweredOn by remember(device.id) { mutableStateOf(true) }
@@ -185,10 +239,10 @@ fun EmulatorScreen(
     val bridgeLogs by remoteClient.logs.collectAsStateWithLifecycle()
 
     DisposableEffect(device.id) {
-        onUpdateDeviceState(DeviceLifecycleState.RUNNING, null, null)
+        onUpdateDeviceState(DeviceLifecycleState.RUNNING, null, null, null)
         onDispose {
             remoteClient.disconnect()
-            onUpdateDeviceState(DeviceLifecycleState.PAUSED, null, null)
+            onUpdateDeviceState(DeviceLifecycleState.PAUSED, null, null, null)
         }
     }
 
@@ -237,7 +291,12 @@ fun EmulatorScreen(
             delay(130L)
             showShutterFlash = false
             try {
-                val bmp = graphicsLayer.toImageBitmap().asAndroidBitmap()
+                val captureRect = if (screenBoundsInWindow.width() > 0 && screenBoundsInWindow.height() > 0) {
+                    screenBoundsInWindow
+                } else {
+                    Rect(0, 0, rootView.width.coerceAtLeast(1), rootView.height.coerceAtLeast(1))
+                }
+                val bmp = captureWindowRegionBitmap(context, rootView, captureRect)
                 val saved = VirtualFileManager.saveScreenshot(context, device.id, bmp)
                 snackbarHostState.showSnackbar("Saved screenshot: ${saved.name}")
             } catch (e: Exception) {
@@ -346,9 +405,14 @@ fun EmulatorScreen(
                                 bridgeState = bridgeState,
                                 bridgeFrame = bridgeFrame,
                                 remoteClient = remoteClient,
-                                screenLayerModifier = Modifier.drawWithContent {
-                                    graphicsLayer.record { this@drawWithContent.drawContent() }
-                                    drawLayer(graphicsLayer)
+                                screenLayerModifier = Modifier.onGloballyPositioned { coords ->
+                                    val b = coords.boundsInWindow()
+                                    screenBoundsInWindow = Rect(
+                                        b.left.roundToInt(),
+                                        b.top.roundToInt(),
+                                        b.right.roundToInt(),
+                                        b.bottom.roundToInt()
+                                    )
                                 },
                                 onOpenApp = ::openVirtualApp,
                                 onSearchWeb = { query ->
@@ -439,9 +503,14 @@ fun EmulatorScreen(
                                 bridgeState = bridgeState,
                                 bridgeFrame = bridgeFrame,
                                 remoteClient = remoteClient,
-                                screenLayerModifier = Modifier.drawWithContent {
-                                    graphicsLayer.record { this@drawWithContent.drawContent() }
-                                    drawLayer(graphicsLayer)
+                                screenLayerModifier = Modifier.onGloballyPositioned { coords ->
+                                    val b = coords.boundsInWindow()
+                                    screenBoundsInWindow = Rect(
+                                        b.left.roundToInt(),
+                                        b.top.roundToInt(),
+                                        b.right.roundToInt(),
+                                        b.bottom.roundToInt()
+                                    )
                                 },
                                 onOpenApp = ::openVirtualApp,
                                 onSearchWeb = { query ->
@@ -540,7 +609,7 @@ private fun VirtualDeviceBezel(
     onToggleRecents: () -> Unit,
     onCloseRecent: (VirtualApp) -> Unit,
     onScreencapRequested: () -> Unit,
-    onUpdateDeviceState: (DeviceLifecycleState?, Boolean?, WallpaperStyle?) -> Unit,
+    onUpdateDeviceState: (DeviceLifecycleState?, Boolean?, WallpaperStyle?, String?) -> Unit,
     onSaveNote: (EmulatorNote) -> Unit,
     onDeleteNote: (String) -> Unit
 ) {
@@ -573,19 +642,23 @@ private fun VirtualDeviceBezel(
         else -> 2
     }
 
-    Surface(
-        color = Color(0xFF1A2232),
-        shape = RoundedCornerShape(bezelRadius),
-        tonalElevation = 8.dp,
-        modifier = Modifier
-            .aspectRatio(animatedAspect, matchHeightConstraintsFirst = animatedAspect < 1f)
-            .border(
-                width = if (showBezel) 2.5.dp else 1.dp,
-                color = Color(0xFF334155),
-                shape = RoundedCornerShape(bezelRadius)
-            )
-            .padding(bezelPadding)
-    ) {
+    BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val availableRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else animatedAspect
+        val matchHeightFirst = availableRatio > animatedAspect
+
+        Surface(
+            color = Color(0xFF1A2232),
+            shape = RoundedCornerShape(bezelRadius),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .aspectRatio(animatedAspect, matchHeightConstraintsFirst = matchHeightFirst)
+                .border(
+                    width = if (showBezel) 2.5.dp else 1.dp,
+                    color = Color(0xFF334155),
+                    shape = RoundedCornerShape(bezelRadius)
+                )
+                .padding(bezelPadding)
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -680,6 +753,9 @@ private fun VirtualDeviceBezel(
                                         bridgeFrame = bridgeFrame,
                                         onConnect = { remoteClient.connect(it) },
                                         onDisconnect = { remoteClient.disconnect() },
+                                        onUpdateRemoteUrl = { newUrl ->
+                                            onUpdateDeviceState(null, null, null, newUrl)
+                                        },
                                         onTapNormalized = { x, y -> remoteClient.sendTouch(x, y) }
                                     )
                                 } else {
@@ -687,6 +763,9 @@ private fun VirtualDeviceBezel(
                                         targetState = currentApp,
                                         transitionSpec = {
                                             when {
+                                                initialState == VirtualApp.BROWSER || targetState == VirtualApp.BROWSER -> {
+                                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                                }
                                                 initialState == VirtualApp.HOME && targetState != VirtualApp.HOME -> {
                                                     (fadeIn(tween(180)) + scaleIn(
                                                         initialScale = 0.92f,
@@ -733,8 +812,8 @@ private fun VirtualDeviceBezel(
                                             VirtualApp.CALCULATOR -> VirtualCalculatorApp()
                                             VirtualApp.SETTINGS -> VirtualSettingsApp(
                                                 device = device,
-                                                onToggleDarkMode = { onUpdateDeviceState(null, it, null) },
-                                                onChangeWallpaper = { onUpdateDeviceState(null, null, it) }
+                                                onToggleDarkMode = { onUpdateDeviceState(null, it, null, null) },
+                                                onChangeWallpaper = { onUpdateDeviceState(null, null, it, null) }
                                             )
                                         }
                                     }
@@ -833,7 +912,7 @@ private fun VirtualDeviceBezel(
                 }
             }
 
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showShutterFlash,
                 enter = fadeIn(tween(40)),
                 exit = fadeOut(tween(150))
@@ -845,6 +924,7 @@ private fun VirtualDeviceBezel(
                 )
             }
         }
+    }
     }
 }
 
@@ -988,63 +1068,157 @@ private fun RemoteBridgeDisplay(
     bridgeFrame: androidx.compose.ui.graphics.ImageBitmap?,
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
+    onUpdateRemoteUrl: (String) -> Unit,
     onTapNormalized: (Float, Float) -> Unit
 ) {
-    val url = device.remoteUrl.trim()
-    if (url.startsWith("http://") || url.startsWith("https://")) {
+    var activeUrl by remember(device.id, device.remoteUrl) { mutableStateOf(device.remoteUrl.trim()) }
+    if (activeUrl.startsWith("http://") || activeUrl.startsWith("https://")) {
         var webViewInstance by remember { mutableStateOf<WebView?>(null) }
-        DisposableEffect(Unit) {
+        var progress by remember { mutableIntStateOf(0) }
+        var loadError by remember { mutableStateOf<String?>(null) }
+
+        DisposableEffect(activeUrl) {
             onDispose {
                 webViewInstance?.apply {
                     stopLoading()
                     destroy()
                 }
+                webViewInstance = null
             }
         }
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.databaseEnabled = true
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
-                    settings.javaScriptCanOpenWindowsAutomatically = true
-                    settings.setSupportMultipleWindows(false)
-                    settings.setSupportZoom(true)
-                    settings.builtInZoomControls = true
-                    settings.displayZoomControls = false
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean {
-                            val targetUri = request?.url ?: return false
-                            val scheme = targetUri.scheme?.lowercase(Locale.ROOT)
-                            if (scheme == "http" || scheme == "https") {
-                                return false
-                            }
-                            return try {
-                                ctx.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
-                                true
-                            } catch (_: Exception) {
-                                true
+
+        Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0E16))) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = activeUrl,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    color = Color(0xFF38BDF8),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Edit",
+                    fontSize = 10.sp,
+                    color = Color(0xFFCBD5E1),
+                    modifier = Modifier.clickable {
+                        activeUrl = ""
+                    }
+                )
+                IconButton(
+                    onClick = { webViewInstance?.reload() },
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(Icons.Filled.Refresh, "Reload stream", tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+            }
+            if (progress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = Color(0xFF38BDF8)
+                )
+            }
+            if (loadError != null) {
+                Surface(color = Color(0xFF7F1D1D), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = loadError.orEmpty(),
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.loadsImagesAutomatically = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.setSupportMultipleWindows(false)
+                        settings.setSupportZoom(true)
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                progress = newProgress
+                                if (newProgress == 100) loadError = null
                             }
                         }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                loadError = null
+                                val targetUri = request?.url ?: return false
+                                val scheme = targetUri.scheme?.lowercase(Locale.ROOT)
+                                if (scheme == "http" || scheme == "https") {
+                                    return false
+                                }
+                                return try {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
+                                    true
+                                } catch (_: Exception) {
+                                    true
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    loadError = error?.description?.toString() ?: "Failed to load stream"
+                                }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?
+                            ) {
+                                if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                                    loadError = "HTTP ${errorResponse?.statusCode} ${errorResponse?.reasonPhrase ?: ""}".trim()
+                                }
+                            }
+
+                            override fun onReceivedSslError(
+                                view: WebView?,
+                                handler: SslErrorHandler?,
+                                error: SslError?
+                            ) {
+                                handler?.cancel()
+                                loadError = "TLS certificate error (${error?.primaryError ?: "untrusted"})"
+                            }
+                        }
+                        loadUrl(activeUrl)
+                        webViewInstance = this
                     }
-                    loadUrl(url)
-                    webViewInstance = this
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        }
     } else {
-        var endpointInput by remember(device.id) { mutableStateOf(url) }
+        var endpointInput by remember(device.id) { mutableStateOf(device.remoteUrl.trim()) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1079,7 +1253,7 @@ private fun RemoteBridgeDisplay(
                     )
                     Text(
                         text = when (bridgeState) {
-                            BridgeConnectionState.Disconnected -> "Remote WebSocket Bridge"
+                            BridgeConnectionState.Disconnected -> "Remote Cloud Bridge"
                             BridgeConnectionState.Connecting -> "Connecting to stream..."
                             is BridgeConnectionState.Connected -> "Connected (${bridgeState.latencyMs ?: "--"} ms)\nWaiting for JPEG/PNG frames..."
                             is BridgeConnectionState.Error -> "Bridge Error: ${bridgeState.message}"
@@ -1091,12 +1265,25 @@ private fun RemoteBridgeDisplay(
                     OutlinedTextField(
                         value = endpointInput,
                         onValueChange = { endpointInput = it },
-                        label = { Text("ws:// or wss:// endpoint", fontSize = 11.sp) },
+                        label = { Text("ws://, wss://, or https:// endpoint", fontSize = 11.sp) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onConnect(endpointInput) }) {
+                        Button(onClick = {
+                            val trimmed = endpointInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                if (trimmed != device.remoteUrl.trim()) {
+                                    onUpdateRemoteUrl(trimmed)
+                                }
+                                if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                                    onDisconnect()
+                                    activeUrl = trimmed
+                                } else {
+                                    onConnect(trimmed)
+                                }
+                            }
+                        }) {
                             Text("Connect", fontSize = 12.sp)
                         }
                         if (bridgeState is BridgeConnectionState.Connected) {

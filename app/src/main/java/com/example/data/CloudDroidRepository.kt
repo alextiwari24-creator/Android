@@ -187,7 +187,8 @@ class CloudDroidRepository(
         deviceId: String,
         lastState: DeviceLifecycleState? = null,
         darkMode: Boolean? = null,
-        wallpaperStyle: WallpaperStyle? = null
+        wallpaperStyle: WallpaperStyle? = null,
+        remoteUrl: String? = null
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/devices/$deviceId"
         return try {
@@ -201,6 +202,7 @@ class CloudDroidRepository(
             if (lastState != null) updates["lastState"] = lastState.name
             if (darkMode != null) updates["darkMode"] = darkMode
             if (wallpaperStyle != null) updates["wallpaperStyle"] = wallpaperStyle.name
+            if (remoteUrl != null) updates["remoteUrl"] = remoteUrl.trim().take(500)
             docRef.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

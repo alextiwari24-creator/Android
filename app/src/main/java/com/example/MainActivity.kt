@@ -121,21 +121,21 @@ fun AppContent() {
     }
 
     Crossfade(
-        targetState = currentUser,
+        targetState = currentUser?.uid,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "auth_workspace_crossfade"
-    ) { user ->
-        if (user == null) {
+    ) { uid ->
+        if (uid == null) {
             CloudDroidTheme(darkTheme = true) {
                 AuthScreen(
                     onAuthSuccess = { currentUser = Firebase.auth.currentUser }
                 )
             }
         } else {
-            key(user.uid) {
+            key(uid) {
                 AuthenticatedWorkspace(
-                    currentUserId = user.uid,
-                    userEmail = user.email ?: ""
+                    currentUserId = uid,
+                    userEmail = currentUser?.email ?: ""
                 )
             }
         }
@@ -393,12 +393,13 @@ private fun AuthenticatedWorkspace(
                                     notes = notes,
                                     studioPrefs = studioPrefs,
                                     onBack = { navController.popBackStack() },
-                                    onUpdateDeviceState = { state, dark, wallpaper ->
+                                    onUpdateDeviceState = { state, dark, wallpaper, url ->
                                         viewModel.updateDeviceRuntimeState(
                                             deviceId = device.id,
                                             lastState = state,
                                             darkMode = dark,
-                                            wallpaperStyle = wallpaper
+                                            wallpaperStyle = wallpaper,
+                                            remoteUrl = url
                                         )
                                     },
                                     onSaveNote = { viewModel.saveNote(it) },

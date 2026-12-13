@@ -142,10 +142,11 @@ class CloudDroidViewModel(
         deviceId: String,
         lastState: DeviceLifecycleState? = null,
         darkMode: Boolean? = null,
-        wallpaperStyle: WallpaperStyle? = null
+        wallpaperStyle: WallpaperStyle? = null,
+        remoteUrl: String? = null
     ) {
         viewModelScope.launch {
-            repository.updateDeviceState(deviceId, lastState, darkMode, wallpaperStyle)
+            repository.updateDeviceState(deviceId, lastState, darkMode, wallpaperStyle, remoteUrl)
                 .onFailure { _events.tryEmit(it.message ?: "Failed to sync device state") }
         }
     }

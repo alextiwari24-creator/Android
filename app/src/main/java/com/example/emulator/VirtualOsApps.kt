@@ -2,12 +2,16 @@ package com.example.emulator
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.http.SslError
 import android.os.Build
-import android.view.View
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -435,6 +439,7 @@ fun VirtualBrowserApp(
 ) {
     var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
     var progress by remember { mutableIntStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     val surfaceBg = if (darkMode) Color(0xFF0F1522) else Color(0xFFF8FAFC)
@@ -536,6 +541,42 @@ fun VirtualBrowserApp(
             )
         }
 
+        AnimatedVisibility(visible = loadError != null) {
+            Surface(
+                color = Color(0xFF7F1D1D),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = loadError.orEmpty(),
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Retry",
+                        color = Color(0xFF93C5FD),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .clickable {
+                                loadError = null
+                                webViewRef?.reload()
+                            }
+                    )
+                }
+            }
+        }
+
         DisposableEffect(Unit) {
             onDispose {
                 webViewRef?.apply {
@@ -548,12 +589,13 @@ fun VirtualBrowserApp(
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.databaseEnabled = true
+                    settings.loadsImagesAutomatically = true
+                    settings.mediaPlaybackRequiresUserGesture = false
                     settings.useWideViewPort = true
                     settings.loadWithOverviewMode = true
                     settings.javaScriptCanOpenWindowsAutomatically = true
@@ -567,6 +609,7 @@ fun VirtualBrowserApp(
                             view: WebView?,
                             request: WebResourceRequest?
                         ): Boolean {
+                            loadError = null
                             val targetUri = request?.url ?: return false
                             val scheme = targetUri.scheme?.lowercase(Locale.ROOT)
                             if (scheme == "http" || scheme == "https") {
@@ -580,6 +623,40 @@ fun VirtualBrowserApp(
                             }
                         }
 
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            loadError = null
+                            if (url != null) urlInput = url
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                loadError = error?.description?.toString() ?: "Failed to load page"
+                            }
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            errorResponse: WebResourceResponse?
+                        ) {
+                            if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                                loadError = "HTTP ${errorResponse?.statusCode} ${errorResponse?.reasonPhrase ?: ""}".trim()
+                            }
+                        }
+
+                        override fun onReceivedSslError(
+                            view: WebView?,
+                            handler: SslErrorHandler?,
+                            error: SslError?
+                        ) {
+                            handler?.cancel()
+                            loadError = "TLS certificate error (${error?.primaryError ?: "untrusted"})"
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             if (url != null) urlInput = url
                         }
@@ -587,13 +664,16 @@ fun VirtualBrowserApp(
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             progress = newProgress
+                            if (newProgress == 100) loadError = null
                         }
                     }
                     loadUrl(formatBrowserUrl(initialUrl))
                     webViewRef = this
                 }
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
         )
     }
 }
