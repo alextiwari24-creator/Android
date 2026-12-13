@@ -19,22 +19,72 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses and ensure SDK 36.1
+      - name: Configure Android SDK & Licenses
         run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           mkdir -p "$SDK_ROOT/licenses"
-          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" > "$SDK_ROOT/licenses/android-sdk-license"
-          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
-          printf "\n33b6a2b64607f11b759f320ef9dff4ae5c47d97a\n" > "$SDK_ROOT/licenses/google-gdk-license"
 
-          SDKMANAGER=$(command -v sdkmanager || find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || true
+          ensure_license() {
+            local file="$1"
+            local hash="$2"
+            touch "$file"
+            if ! grep -qxF "$hash" "$file"; then
+              printf "\n%s\n" "$hash" >> "$file"
+            fi
+          }
+
+          ensure_license "$SDK_ROOT/licenses/android-sdk-license" "24333f8a63b6825ea9c5514f83c2829b004d1fee"
+          ensure_license "$SDK_ROOT/licenses/android-sdk-license" "d56f5187479451eabf01fb78af6dfcb131a6481e"
+          ensure_license "$SDK_ROOT/licenses/android-sdk-license" "8933bad161af4178b1185d1a37fbf41ea5269c55"
+          ensure_license "$SDK_ROOT/licenses/android-sdk-license" "e9acab5b5fbb560a72cfaecce8946896ff6aab9d"
+          ensure_license "$SDK_ROOT/licenses/android-sdk-preview-license" "84831b9409646a918e30573bab4c9c91346d8abd"
+          ensure_license "$SDK_ROOT/licenses/google-gdk-license" "33b6a2b64607f11b759f320ef9dff4ae5c47d97a"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$(command -v sdkmanager || true)" \
+            "$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Installing Android command-line tools..."
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-unpack
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/cmdline-tools-unpack/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-tools-unpack
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           fi
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmdline-tools;latest" > /dev/null 2>&1 || true
+
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+
+          for pkg in \
+            "platform-tools" \
+            "build-tools;36.0.0" \
+            "build-tools;36.1.0" \
+            "platforms;android-36" \
+            "platforms;android-36.1"; do
+            echo "Ensuring SDK package: $pkg"
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$pkg" || true
+          done
+
+          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -43,24 +93,38 @@ jobs:
 
       - name: Prepare debug keystore
         run: |
+          set -euo pipefail
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -v -keystore debug.keystore \
-                -storepass android -alias androiddebugkey -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
             fi
           fi
+          if [ ! -f debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android > /dev/null 2>&1; then
+            rm -f debug.keystore
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
-      - name: Build Debug APK & Run Unit Tests
+      - name: Build Debug APK
         run: |
+          set -euo pipefail
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            sed -i 's/\r$//' ./gradlew
             chmod +x ./gradlew
-            ./gradlew assembleDebug testDebugUnitTest "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" --no-daemon --stacktrace
+            ./gradlew assembleDebug --no-daemon --stacktrace --console=plain
           else
-            gradle assembleDebug testDebugUnitTest "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" --no-daemon --stacktrace
+            gradle assembleDebug --no-daemon --stacktrace --console=plain
+          fi
+
+      - name: Run Unit & Robolectric Tests
+        run: |
+          set -euo pipefail
+          if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew testDebugUnitTest --no-daemon --stacktrace --console=plain
+          else
+            gradle testDebugUnitTest --no-daemon --stacktrace --console=plain
           fi
 
       - name: Upload Debug APK
@@ -68,3 +132,4 @@ jobs:
         with:
           name: clouddroid-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
